@@ -49,7 +49,8 @@
     prmptIntMeter db 10, 13,     "Enter Initial Meter Reading (0-5000): $"
     
     prmptCurMeter db 10, 13,     "Enter Current Meter Reading (0-9999): $" 
-    
+    prmptAnyChar  db 10, 13,     "Please enter any character to continue....$"
+
     ;Display Details
     dConsumer db "Consumer: $"
     dVerBar   db " | $"
@@ -412,10 +413,10 @@ regisCostumer PROC
     
     lea dx, [regis]
     call print
-
-    call nw
     
     add [REGISTERED], 1
+
+    call anyCharToContinue
     
     ret        
 regisCostumer ENDP
@@ -742,10 +743,7 @@ recMetRed_Bill PROC
     mov dx, '.'
     int 21h
     
-    call nw
-    
-    mov ah, 01h
-    int 21h 
+    call anyCharToContinue
     
     recMRBEnd:
     ret
@@ -852,7 +850,7 @@ consStatement PROC
     call getBillStatus
     call billStatString
                         
-    call nw
+    call anyCharToContinue
 
     csEnd:
     ret
@@ -1224,4 +1222,22 @@ billStatString PROC
     notPaid:    
     ret
 billStatString ENDP
+
+anyCharToContinue PROC
+    push ax
+    
+    call nw
+
+    lea dx, [prmptAnyChar]
+    call print
+
+    mov ah, 01h
+    int 21h
+    
+    call nw
+
+    pop ax
+    ret
+anyCharToContinue ENDP
+
 end main
