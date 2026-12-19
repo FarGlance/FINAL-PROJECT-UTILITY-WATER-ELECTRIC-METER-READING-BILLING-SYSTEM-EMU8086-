@@ -126,11 +126,13 @@
     MIDNotFound  db 10, 13, "--Meter ID not found", 10, 13, '$'
     
     curMeterErr  db 10, 13, "--Invalid Input, please input only numbers 0 to 9999", 10, 13, '$'
-    rollBackErr  db 10, 13, "--Current Reading must be greater than Previous Reading, meter readings cannot roll backward.", 10, 13, '$'
+    rollBackErr  db 10, 13, "--Current Reading must be greater than or equal to the Previous Reading, meter readings cannot roll backward.", 10, 13, '$'
     
     alreadyPaid  db 10, 13, "--Bill is currently already paid", 10, 13, '$'
     noBillYet    db 10, 13, "--No Bill yet", 10, 13, '$'
     InsufiPay    db 10, 13, "--Insufficient payment amount", 10, 13, '$'
+
+    overflowErr  db 10, 13, "--Overflow Error, current reading rejected, please input a smaller reading increment and pay until your current reading", 10, 13, '$'
 
 .code
 main PROC
@@ -361,15 +363,16 @@ regisCostumer PROC
         cmp bx, ax
         jge rpStrCopyEnd ;for(bx=0; bx < ax; bx++)
               
-            mov dx, [si+bx]
-            mov [di+bx], dx 
+            mov dl, [si+bx]
+            mov [di+bx], dl 
             
             add bx, 1        
         jmp rpStrCopy
         rpStrCopyEnd:
         
         ;Add $ at the end to end string
-        mov [di+bx], '$'
+        mov ax, '$'
+        mov [di+bx], al
         
 
     ;Prompt Connection type
@@ -508,31 +511,31 @@ recMetRed_Bill PROC
     
     mov [PREV_METER_READ], ax
     
-    ;Get Current Meter ID
-    rmGetCURMID:
+    ;Get Current Meter Reading
+    rmGetCurRead:
     lea dx, [prmptCurMeter]
     call print
     
     call inputNum
     
     cmp ax, -1
-    jne validCURMID
+    jne validCurRead
         
-        ;Invalid Current Meter ID input Error
-        invalidCURMID:
+        ;Invalid Current Meter Reading input Error
+        invalidCurRead:
         lea dx, [curMeterErr]
         call print
-        jmp rmGetCURMID       
+        jmp rmGetCurRead       
     
     
-    validCURMID:
+    validCurRead:
     
-    ;Validate Current Meter ID in range 0 to 9999
+    ;Validate Current Meter Read in range 0 to 9999
     cmp ax, 0
-    jl invalidCURMID  
+    jl invalidCurRead  
     
     cmp ax, 9999
-    jg invalidCURMID
+    jg invalidCurRead
     
     ;Check if current Meter Reading is greater than previous Meter Reading
     mov bx, ax
@@ -540,13 +543,13 @@ recMetRed_Bill PROC
     mov al, [CUR_MID_INDEX]
     call getPrevRead
     
-    cmp bx, dx ;(bx > dx)
-    jg noRollbackVal
+    cmp bx, dx ;(bx >= dx)
+    jae noRollbackVal
         
         ;Meter Reading Rollback Error
         lea dx, [rollBackErr]
         call print
-        jmp rmGetCURMID
+        jmp rmGetCurRead
     
     noRollbackVal:
     
@@ -563,22 +566,39 @@ recMetRed_Bill PROC
     mov [LIFELINE_DISC], ax 
     mov [TOTAL_BILLDUE], ax
     
-    ;if (consumption <= 100) {rate = 12} else {rate = 15}
-    mov ax, [CONSUMPTION]
-    
-    cmp ax, 100
-    jle ifElseRate
-    
-        ;else {rate = 15}
-        mov bl, 15
-        mov [RATE], bl       
-        jmp ifElseRateEnd
+    ;Check if Commercial Connection Type
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConnType
+
+    cmp dl, 2
+    je comRate
         
-    ifElseRate:
-    mov bl, 12
-    mov [RATE], bl
+        ;Residential Rates
+        ;if (consumption <= 100) {rate = 12} else {rate = 15}
+        mov ax, [CONSUMPTION]
+        
+        cmp ax, 100
+        jle ifElseRate
+        
+            ;else {rate = 15}
+            mov bl, 15
+            mov [RATE], bl       
+            jmp ifElseRateEnd
+            
+        ifElseRate:
+        mov bl, 12
+        mov [RATE], bl
+        
+        ifElseRateEnd:
+        jmp setRateENd
     
-    ifElseRateEnd:
+    ;Commercial Rate
+    comRate:
+    mov bx, 20
+    mov [RATE], bl
+
+    setRateENd:
     
     ;basic_charge = consumption * rate
     mov ax, [CONSUMPTION]
@@ -587,6 +607,15 @@ recMetRed_Bill PROC
     
     mov dx, 0
     mul bx
+
+    ;Overflow guard
+    cmp dx, 0
+    je noOverflow
+        hasOverflow:
+        lea dx, [overflowErr]
+        call print
+        jmp recMRBEnd
+    noOverflow:
     
     mov [BASIC_CHARGE], ax
     
@@ -600,7 +629,7 @@ recMetRed_Bill PROC
     noSystemLoss:
     
     ;if (residential && consumption <= 30)
-    ;   {lifeline_discount = 2>>basic_charge}
+    ;   {lifeline_discount = basic_charge >> 2}
     mov ax, 0
     mov al, [CUR_MID_INDEX]
     call getConnType
@@ -624,11 +653,13 @@ recMetRed_Bill PROC
     mov cx, [LIFELINE_DISC]
     
     add ax, bx
+    jc hasOverflow ;Overflow Guard
+
     sub ax, cx
     
     mov [TOTAL_BILLDUE], ax
     
-    ;Store the generated bill in CONS_BILL[DI]
+    ;Store the generated bill in CONS_BILL[bx]
     mov ax, [TOTAL_BILLDUE]
     mov bx, 0
     mov bl, [CUR_MID_INDEX]
@@ -636,7 +667,7 @@ recMetRed_Bill PROC
     
     mov [CONS_BILL+bx], ax
     
-    ;Advance PREV_READING[DI] = Current Reading for the next billing cycle 
+    ;Advance PREV_READING[bx] = Current Reading for the next billing cycle 
     mov ax, [CUR_METER_READ]
     mov [PREV_READING+bx], ax
     
@@ -777,9 +808,8 @@ recMetRed_Bill PROC
     mov dx, '.'
     int 21h
     
-    call anyCharToContinue
-    
     recMRBEnd:
+    call anyCharToContinue
     ret
 recMetRed_Bill ENDP
 
@@ -828,7 +858,7 @@ billPayment PROC
     call getConsBill
 
     cmp dx, 0
-    jg bpHasBill
+    ja bpHasBill
         ;Bill is currently 0, meaning no bill yet 
         lea dx, [noBillYet]
         call print
@@ -1509,6 +1539,7 @@ billStatString ENDP
 
 anyCharToContinue PROC
     push ax
+    push dx
     
     call nw
 
@@ -1520,6 +1551,7 @@ anyCharToContinue PROC
     
     call nw
 
+    pop dx
     pop ax
     ret
 anyCharToContinue ENDP
