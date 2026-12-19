@@ -884,7 +884,7 @@ billPayment PROC
     mov ax, [PAYMENT]    
 
     cmp ax, dx
-    jge bpSuficientPay
+    jae bpSuficientPay
         ;Payment Insufficient
         lea dx, [InsufiPay]
         call print
@@ -1107,7 +1107,7 @@ masterBill ENDP
 ;===================================================================================
 ;utilities
 
-;Get number input of 4 digits max
+;Get number input of 6 digits max
 ;Return value in ax and if ax is -1 it means invalid number
 inputNum PROC
     ;ax the return value i.e number inputted
@@ -1166,7 +1166,7 @@ inputNum PROC
         
         add cx, 1
         
-        cmp cx, 4
+        cmp cx, 6
         jge readDigitEnd
     
     jmp readDigit
