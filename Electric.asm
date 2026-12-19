@@ -93,7 +93,7 @@
     
     ;Errors
     chcErr       db 10, 13, "--Invalid Choice, please only input digits 1-6.", 10, 13, '$'
-    numErr       db 10, 13, "--Invalid Input, please only input a number with digits 1-9.", 10, 13, '$'
+    regisFullErr db 10, 13, "--Registration is full, unable to register more.", 10, 13, '$'
     conTypeErr   db 10, 13, "--Invalid Connection Type, please only digits 1-2.", 10, 13, '$'
     MIDRangeErr  db 10, 13, "--Invalid Meter ID, please input only numbers 1001-9999", 10, 13, '$'
     dupMIDErr    db 10, 13, "--Inputted Meter ID already Registered, please input different one", 10, 13, '$'
@@ -104,7 +104,6 @@
     
     curMeterErr  db 10, 13, "--Invalid Input, please input only numbers 0 to 9999", 10, 13, '$'
     rollBackErr  db 10, 13, "--Current Reading must be greater than Previous Reading, meter readings cannot roll backward.", 10, 13, '$'
-                
     
 .code
 main PROC
@@ -120,7 +119,7 @@ main PROC
     ;process the menu choice
     cmp al, 31h
     je ch1               
-               
+            
     cmp al, 32h
     je ch2
     
@@ -214,29 +213,54 @@ menu ENDP
 
 regisCostumer PROC
     call nw
+
+    ;Check if registration is full
+    ;Should be less than 10
+    mov ax, 0
+    mov al, [REGISTERED]
+    
+    cmp al, 10
+    jl regisNotFull
+        ;Registration is full
+        lea dx, [regisFullErr]
+        call print
+        ret
+    regisNotFull:
+
     ;Prompt for Meter ID
     rpMeterID:
         lea dx, [prmptMeterID]
         call print
-        
         call inputNum
         
         ;check if number is invalid
         cmp ax, -1
-        je rpRangeErr
+        jne rpValidMID
+            ;Invalid Meter ID Error
+            rpInvalidMID:
+            lea dx, [MIDRangeErr]
+            call print
+            jmp rpMeterID
+        rpValidMID:
         
         ;check if input is in 1001-9999
         cmp ax, 1001
-        jl rpRangeErr
+        jl rpInvalidMID
         cmp ax, 9999
-        jg rpRangeErr
+        jg rpInvalidMID
         
         ;check if duplicate
-        mov bx, ax
-        call findMID
+        mov bx, ax          ;Store the MID
+        call findMID        ;Call findMID to get index in ax
         
-        cmp ax, -1
-        jne rpDupMIDErr
+        cmp ax, -1          ;-1 means no duplicates, since it was not found
+        je rpNoDup
+            ;Duplicate was found error
+            rpDupMIDErr:
+            lea dx, [dupMIDErr]
+            call print
+            ret
+        rpNoDup:
         mov ax, bx
         
         ;store the id        
@@ -249,8 +273,7 @@ regisCostumer PROC
     ;Prompt Customer name
     rpCustName:
         lea dx, [prmptCusName]
-        mov ah, 09h
-        int 21h
+        call print
         
         lea dx, [inName]
         mov ah, 0Ah
@@ -261,10 +284,22 @@ regisCostumer PROC
         
         ;Validate character length
         cmp cl, 0
-        je rpnoNameErr
+        jne rpHasName
+            ;No inputted name error
+            lea dx, [noNameErr]
+            call print
+            jmp rpCustName
+        rpHasName:
         
+        ;Check character length so it doesn't cause an overflow
+        ;or overwrite
         cmp cl, 19
-        jg rpCharLenErr
+        jle rpValidCharLen
+            ;Error to say user entered too many characters
+            lea dx, [charLenErr]
+            call print
+            jmp rpCustName
+        rpValidCharLen:
         
         ;Store entered name
         lea bx, [inName+2]
@@ -292,9 +327,7 @@ regisCostumer PROC
         jge rpStrCopyEnd ;for(bx=0; bx < ax; bx++)
               
             mov dx, [si+bx]
-            mov [di+bx], dx  
-            
-            
+            mov [di+bx], dx 
             
             add bx, 1        
         jmp rpStrCopy
@@ -307,8 +340,7 @@ regisCostumer PROC
     ;Prompt Connection type
     rpConType:
         lea dx, [prmptConType]
-        mov ah, 09h
-        int 21h
+        call print
         
         mov ah, 01h
         int 21h
@@ -318,6 +350,14 @@ regisCostumer PROC
         jl rpConTypeErr
         cmp al, 32h
         jg rpConTypeErr
+
+        jmp rpValidConType
+            ;Invalid Connection Type
+            rpConTypeErr:
+            lea dx, [conTypeErr]
+            call print
+            jmp rpConType
+        rpValidConType:
         
         sub al, 30h
         
@@ -330,14 +370,19 @@ regisCostumer PROC
     ;Prompt Initial Meter Reading
     rpIntMeter:
         lea dx, [prmptIntMeter]
-        mov ah, 09h
-        int 21h
+        call print
         
         call inputNum
         
         ;Invalid Input, not a number
         cmp ax, -1
-        je rpIntMeter
+        jne rpValidIntMet
+            rpIntMeterErr:
+            ;Invalid Initial Meter
+            lea dx, [intMeterErr]
+            call print
+            jmp rpIntMeter
+        rpValidIntMet:
         
         ;validate 
         cmp ax, 0
@@ -356,8 +401,7 @@ regisCostumer PROC
     
     ;Success      
     lea dx, [regisSuc]
-    mov ah, 09h
-    int 21h
+    call print
     
     mov bx, 0
     mov bl, [REGISTERED]
@@ -367,56 +411,14 @@ regisCostumer PROC
     call printNum
     
     lea dx, [regis]
-    mov ah, 09h
-    int 21h    
+    call print
+
     call nw
     
     add [REGISTERED], 1
     
-    ret 
-    
-    ;Register Costumer Errors
-    
-    rpConTypeErr:
-    lea dx, [conTypeErr]
-    mov ah, 09h
-    int 21h
-    jmp rpConType
-    
-    rpRangeErr:
-    lea dx, [MIDRangeErr]
-    mov ah, 09h
-    int 21h
-    jmp rpMeterID
-    
-    rpDupMIDErr:
-    lea dx, [dupMIDErr]
-    mov ah, 09h
-    int 21h
-    ret
-    
-    rpIntMeterErr:
-    lea dx, [intMeterErr]
-    mov ah, 09h
-    int 21h
-    jmp rpIntMeter
-    
-    rpnoNameErr:
-    lea dx, [noNameErr]
-    mov ah, 09h
-    int 21h
-    jmp rpCustName
-    
-    rpCharLenErr:
-    lea dx, [charLenErr]
-    mov ah, 09h
-    int 21h
-    jmp rpCustName
-    
-     
-        
+    ret        
 regisCostumer ENDP
-
 
 recMetRed_Bill PROC 
     call nw
@@ -752,6 +754,7 @@ recMetRed_Bill ENDP
 consStatement PROC
     call nw
     
+    ;Prompt for the Meter ID to find
     lea dx, [prmptMeterID]
     call print
     
@@ -779,6 +782,7 @@ consStatement PROC
     ;Consumer Statement
     call nw
     
+    ;Title Consumer Statement
     lea dx, [doubleBar]
     call print
     lea dx, [tConsStatement]
@@ -786,11 +790,13 @@ consStatement PROC
     lea dx, [doubleBar]
     call print
     
+    ;Display Current Meter ID
     lea dx, [dMID]
     call print
     mov ax, [CUR_METER_ID]
     call printNum
     
+    ;Display Meter ID Consumer Name
     lea dx, [dConsName]
     call print
     mov ax, 0
@@ -798,6 +804,7 @@ consStatement PROC
     call getConsName
     call print
     
+    ;Display Meter ID Connection type
     lea dx, [dConnType]
     call print
     mov ax, 0
@@ -805,6 +812,7 @@ consStatement PROC
     call getConnType
     call connTypeString 
     
+    ;Display Meter ID latest recorded reading
     lea dx, [dLatestReading]
     call print
     mov ax, 0
@@ -813,6 +821,7 @@ consStatement PROC
     mov ax, dx
     call printNum
     
+    ;Display Meter ID last consumption
     lea dx, [dLastUsage]
     call print
     mov ax, 0
@@ -826,6 +835,7 @@ consStatement PROC
     lea dx, [dUnits] 
     call print
     
+    ;Display Meter ID current bill
     lea dx, [dCurrentBill]
     call print
     mov ax, 0
@@ -834,6 +844,7 @@ consStatement PROC
     mov ax, dx
     call printNum
     
+    ;Display Meter ID payment status
     lea dx, [dPaymentStatus]
     call print
     mov ax, 0
@@ -842,8 +853,7 @@ consStatement PROC
     call billStatString
                         
     call nw
-    
-    
+
     csEnd:
     ret
 consStatement ENDP
@@ -854,7 +864,7 @@ consStatement ENDP
 ;Get number input of 4 digits max
 ;Return value in ax and if ax is -1 it means invalid number
 inputNum PROC
-    ;ax the return value and number inputted
+    ;ax the return value i.e number inputted
     ;bx multiplier
     ;cx current digit input count
     ;dx accumulator
@@ -925,9 +935,6 @@ inputNum PROC
     nonDigitErr:
     mov dx, -1
     jmp readDigitEnd
-    
-    
-    
 inputNum ENDP
 
 ;Turn integer into ascii string
@@ -991,7 +998,6 @@ printNum PROC
     int 21h
     
     jmp printNumEnd
-    
 printNum ENDP
 
 print PROC
@@ -1003,6 +1009,7 @@ print PROC
     pop ax
     ret
 print ENDP
+
 ;newline
 nw PROC
     push ax
@@ -1018,7 +1025,7 @@ nw PROC
 nw ENDP
 
 ;Find Meter ID and return index
-;ax = Meter ID to find and return value
+;ax = Meter ID to find and returns index here too
 ;returns -1 if not found
 findMID PROC
     push bx
@@ -1067,14 +1074,13 @@ getConsName PROC
     push bx
     push cx
     
-    mov dx, 0
     mov bx, 20
     
+    mov dx, 0
     mul bx
     
     lea dx, [CONS_NAMES]
     add dx, ax
-    
     
     pop cx
     pop bx
@@ -1082,6 +1088,8 @@ getConsName PROC
     ret
 getConsName ENDP
 
+;args ax = index
+;ret  dx = return value - byte 
 getConnType PROC
     push ax
     push bx
@@ -1099,6 +1107,8 @@ getConnType PROC
     ret
 getConnType ENDP
 
+;args ax = index
+;ret  dx = return value - word
 getPrevRead PROC
     push ax
     push bx
@@ -1116,6 +1126,27 @@ getPrevRead PROC
     ret
 getPrevRead ENDP
 
+;args ax = index
+;ret  dx = return value - word
+getLastCons PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    shl bx, 1
+    
+    mov dx, [LAST_USAGE+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    
+    ret
+getLastCons ENDP
+
+;args ax = index
+;ret  dx = return value - word
 getConsBill PROC
     push ax
     push bx
@@ -1133,6 +1164,8 @@ getConsBill PROC
     ret
 getConsBill ENDP
 
+;args ax = index
+;ret  dx = return value - byte
 getBillStatus PROC
     push ax
     push bx
@@ -1149,23 +1182,6 @@ getBillStatus PROC
     
     ret
 getBillStatus ENDP
-
-getLastCons PROC
-    push ax
-    push bx
-    push cx
-    
-    mov bx, ax
-    shl bx, 1
-    
-    mov dx, [LAST_USAGE+bx]
-    
-    pop cx
-    pop bx
-    pop ax
-    
-    ret
-getLastCons ENDP
 
 ;arguments dx = connection type integer
 ;return type is void
@@ -1188,6 +1204,8 @@ connTypeString PROC
     ret
 connTypeString ENDP
 
+;arguments dx = bill status integer
+;return type is void
 billStatString PROC
     cmp dx, 0
     jne notUnpaid
