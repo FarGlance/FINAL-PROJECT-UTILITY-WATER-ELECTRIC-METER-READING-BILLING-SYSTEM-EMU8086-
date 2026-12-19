@@ -1,0 +1,1209 @@
+.model small
+.stack 100h
+.data
+    ;variables
+    METER_IDS       dw 10 dup(0)
+    CONS_NAMES      db 200 dup('$')
+    CONN_TYPE       db 10 dup(0)
+    PREV_READING    dw 10 dup(0)
+    LAST_USAGE      dw 10 dup(0)
+    CONS_BILL       dw 10 dup(0)
+    BILL_STATUS     db 10 dup(0)
+    TOTAL_COLLECTED dw 0
+    
+    ;Number of registered costumers
+    REGISTERED db 0
+    
+    ;Variables when processing
+    CUR_METER_ID    dw 0
+    CUR_MID_INDEX   db 0
+    CUR_METER_READ  dw 0
+    PREV_METER_READ dw 0
+    
+    CONSUMPTION     dw 0
+    RATE            db 0
+    BASIC_CHARGE    dw 0
+    SYSTEM_LOSS     dw 0
+    LIFELINE_DISC   dw 0
+    TOTAL_BILLDUE   dw 0
+    
+    ;input buffers
+    inName db 20, ?, 20 dup('$')
+    
+    ;menu
+    doubleBar db 10, 13, "================================================$" 
+    menuTitle db 10, 13, "       8086 UTILITY METER & BILLING SYSTEM$"
+    op1       db 10, 13, "[1] Register Consumer Meter Account$"
+    op2       db 10, 13, "[2] Record Meter Reading & Bill$"
+    op3       db 10, 13, "[3] Record Bill Payment (Cashier)$"
+    op4       db 10, 13, "[4] Search Consumer Statement$"
+    op5       db 10, 13, "[5] View Master Billing Summary$"
+    op6       db 10, 13, "[6] Exit Program$"
+    sep       db 10, 13, "------------------------------------------------$"
+    chc       db 10, 13, "Enter Choice: $"
+    
+    ;get input prompts
+    prmptMeterID  db 10, 13,     "Enter Meter ID (1001-9999): $"
+    prmptCusName  db 10, 13,     "Enter Consumer Name (Max 19 chars): $"
+    prmptConType  db 10, 13,     "Select Connection [1-Residential, 2-Commercial]: $"
+    prmptIntMeter db 10, 13,     "Enter Initial Meter Reading (0-5000): $"
+    
+    prmptCurMeter db 10, 13,     "Enter Current Meter Reading (0-9999): $" 
+    
+    ;Display Details
+    dConsumer db "Consumer: $"
+    dVerBar   db " | $"
+    dType     db "Type: $"
+    dResi     db "Residential$"
+    dComm     db "Commercial$"
+    dPrevRead db "Prev Reading: $"
+    dArrow    db " -> $"
+    dUnits    db "units$"
+    dPaid     db "PAID$"
+    dUnpaid   db "UNPAID$"
+    
+    tBillStatement db 10, 13, "         UTILITY BILLING STATEMENT$"
+    tConsStatement db 10, 13, "         CONSUMER STATEMENT OF ACCOUNT$"
+    dMID           db 10, 13, "Meter ID          : $"
+    dConsName      db 10, 13, "Consumer Name     : $"
+    dConnType      db 10, 13, "Connection Type   : $"
+    dMeterReading  db 10, 13, "Meter Reading     : $"
+    dBasicCharge   db 10, 13, "Basic Charge      : $"
+    dSystemCharge  db 10, 13, "System Charge     : $"
+    dLinelineDisc  db 10, 13, "Lifeline Disc.    : $"
+    dTotalDue      db 10, 13, "TOTAL AMOUNT DUE  : $"
+    
+    dLatestReading db 10, 13, "Latest Reading    : $"
+    dLastUsage     db 10, 13, "Last Usage        : $"
+    dCurrentBill   db 10, 13, "Current Bill      : $"
+    dPaymentStatus db 10, 13, "Payment Status    : $"
+    
+    
+    
+    ;Success Messages
+    regisSuc db 10, 13, "[OK] Consumer Meter Account $"
+    regis    db         " registered.$"
+    
+    billSuc  db 10, 13, "[OK] Bill generated. Previous reading updated to $"
+    
+    
+    ;newline
+    newline db 10, 13, "$"
+    
+    
+    ;Errors
+    chcErr       db 10, 13, "--Invalid Choice, please only input digits 1-6.", 10, 13, '$'
+    numErr       db 10, 13, "--Invalid Input, please only input a number with digits 1-9.", 10, 13, '$'
+    conTypeErr   db 10, 13, "--Invalid Connection Type, please only digits 1-2.", 10, 13, '$'
+    MIDRangeErr  db 10, 13, "--Invalid Meter ID, please input only numbers 1001-9999", 10, 13, '$'
+    dupMIDErr    db 10, 13, "--Inputted Meter ID already Registered, please input different one", 10, 13, '$'
+    intMeterErr  db 10, 13, "--Invalid Input, please input only numbers 0 to 5000", 10, 13, '$'
+    noNameErr    db 10, 13, "--No name entered, please input name", 10, 13, '$'
+    charLenErr   db 10, 13, "--Too many characters entered, only 19 characters", 10, 13, '$'
+    MIDNotFound  db 10, 13, "--Meter ID not found", 10, 13, '$'
+    
+    curMeterErr  db 10, 13, "--Invalid Input, please input only numbers 0 to 9999", 10, 13, '$'
+    rollBackErr  db 10, 13, "--Current Reading must be greater than Previous Reading, meter readings cannot roll backward.", 10, 13, '$'
+                
+    
+.code
+main PROC
+    mov ax, 0003h
+    int 10h
+    
+    mov ax, @data
+    mov ds, ax
+    
+    programLoop:
+    call menu
+    
+    ;process the menu choice
+    cmp al, 31h
+    je ch1               
+               
+    cmp al, 32h
+    je ch2
+    
+    cmp al, 33h
+    je ch3
+    
+    cmp al, 34h
+    je ch4
+    
+    cmp al, 35h
+    je ch5
+    
+    cmp al, 36h
+    je ch6
+    
+    ;Choices logic  
+    
+    ch1:
+    call regisCostumer
+    jmp programLoop 
+    
+    ch2:
+    ;CODE FOR Record Meter Reading & Bill
+    call recMetRed_Bill
+    jmp programLoop
+    
+    ch3:
+    ;CODE FOR Record Bill Payment (Cashier)
+    jmp programLoop
+    
+    ch4:
+    ;CODE FOR Search Consumer Statement
+    call consStatement
+    jmp programLoop
+    
+    ch5:
+    ;CODE FOR View Master Billing Summary
+    jmp programLoop
+    
+    
+    ;Exit Program
+    ch6:
+    mov ax, 4c00h
+    int 21h        
+main ENDP
+    
+menu PROC
+    lea dx, [doubleBar]
+    call print
+    lea dx, [menuTitle]
+    call print    
+    lea dx, [doubleBar]
+    call print    
+    lea dx, [op1]
+    call print    
+    lea dx, [op2]
+    call print    
+    lea dx, [op3]
+    call print    
+    lea dx, [op4]
+    call print    
+    lea dx, [op5]
+    call print    
+    lea dx, [op6]
+    call print    
+    lea dx, [sep]
+    call print
+    
+    getChoice:
+    lea dx, [chc]
+    call print
+    
+    mov ah, 01h
+    int 21h
+    
+    cmp al, 31h
+    jl invalidChoice
+    
+    cmp al, 36h
+    jg invalidChoice
+    
+    ret
+    
+    invalidChoice:
+        lea dx, [chcErr]
+        mov ah, 09h
+        int 21h    
+    
+    jmp getChoice 
+menu ENDP
+
+regisCostumer PROC
+    call nw
+    ;Prompt for Meter ID
+    rpMeterID:
+        lea dx, [prmptMeterID]
+        call print
+        
+        call inputNum
+        
+        ;check if number is invalid
+        cmp ax, -1
+        je rpRangeErr
+        
+        ;check if input is in 1001-9999
+        cmp ax, 1001
+        jl rpRangeErr
+        cmp ax, 9999
+        jg rpRangeErr
+        
+        ;check if duplicate
+        mov bx, ax
+        call findMID
+        
+        cmp ax, -1
+        jne rpDupMIDErr
+        mov ax, bx
+        
+        ;store the id        
+        mov bx, 0
+        mov bl, [REGISTERED]
+        shl bx, 1
+        
+        mov [METER_IDS+bx], ax 
+    
+    ;Prompt Customer name
+    rpCustName:
+        lea dx, [prmptCusName]
+        mov ah, 09h
+        int 21h
+        
+        lea dx, [inName]
+        mov ah, 0Ah
+        int 21h
+        
+        mov cx, 0
+        mov cl, [inName+1]
+        
+        ;Validate character length
+        cmp cl, 0
+        je rpnoNameErr
+        
+        cmp cl, 19
+        jg rpCharLenErr
+        
+        ;Store entered name
+        lea bx, [inName+2]
+        mov si, bx
+        
+        ;Calculate offset CONS_NAMES[i] = [CONS_NAMES] + (i * 20)
+        mov ax, 0
+        mov al, [REGISTERED] 
+        mov dx, 0
+        mov bx, 20
+        
+        mul bx
+        
+        lea bx, [CONS_NAMES]
+        add bx, ax
+        mov di, bx
+        
+        ;Copy string to destination array
+        mov ax, 0
+        mov al, [inName+1]
+        mov bx, 0
+        
+        rpStrCopy:
+        cmp bx, ax
+        jge rpStrCopyEnd ;for(bx=0; bx < ax; bx++)
+              
+            mov dx, [si+bx]
+            mov [di+bx], dx  
+            
+            
+            
+            add bx, 1        
+        jmp rpStrCopy
+        rpStrCopyEnd:
+        
+        ;Add $ at the end to end string
+        mov [di+bx], '$'
+        
+
+    ;Prompt Connection type
+    rpConType:
+        lea dx, [prmptConType]
+        mov ah, 09h
+        int 21h
+        
+        mov ah, 01h
+        int 21h
+        
+        ;Validate input
+        cmp al, 31h
+        jl rpConTypeErr
+        cmp al, 32h
+        jg rpConTypeErr
+        
+        sub al, 30h
+        
+        ;store connection type
+        mov bx, 0
+        mov bl, [REGISTERED]
+        
+        mov [CONN_TYPE+bx], al  
+    
+    ;Prompt Initial Meter Reading
+    rpIntMeter:
+        lea dx, [prmptIntMeter]
+        mov ah, 09h
+        int 21h
+        
+        call inputNum
+        
+        ;Invalid Input, not a number
+        cmp ax, -1
+        je rpIntMeter
+        
+        ;validate 
+        cmp ax, 0
+        jl rpIntMeterErr 
+        
+        cmp ax, 5000
+        jg rpIntMeterErr
+        
+        ;Store Initial Meter Reading
+        mov bx, 0
+        mov bl, [REGISTERED]
+        shl bx, 1
+        
+        mov [PREV_READING+bx], ax 
+         
+    
+    ;Success      
+    lea dx, [regisSuc]
+    mov ah, 09h
+    int 21h
+    
+    mov bx, 0
+    mov bl, [REGISTERED]
+    shl bx, 1           
+    
+    mov ax, [METER_IDS+bx]
+    call printNum
+    
+    lea dx, [regis]
+    mov ah, 09h
+    int 21h    
+    call nw
+    
+    add [REGISTERED], 1
+    
+    ret 
+    
+    ;Register Costumer Errors
+    
+    rpConTypeErr:
+    lea dx, [conTypeErr]
+    mov ah, 09h
+    int 21h
+    jmp rpConType
+    
+    rpRangeErr:
+    lea dx, [MIDRangeErr]
+    mov ah, 09h
+    int 21h
+    jmp rpMeterID
+    
+    rpDupMIDErr:
+    lea dx, [dupMIDErr]
+    mov ah, 09h
+    int 21h
+    ret
+    
+    rpIntMeterErr:
+    lea dx, [intMeterErr]
+    mov ah, 09h
+    int 21h
+    jmp rpIntMeter
+    
+    rpnoNameErr:
+    lea dx, [noNameErr]
+    mov ah, 09h
+    int 21h
+    jmp rpCustName
+    
+    rpCharLenErr:
+    lea dx, [charLenErr]
+    mov ah, 09h
+    int 21h
+    jmp rpCustName
+    
+     
+        
+regisCostumer ENDP
+
+
+recMetRed_Bill PROC 
+    call nw
+    
+    lea dx, [prmptMeterID]
+    call print
+    
+    call inputNum
+    
+    mov [CUR_METER_ID], ax
+    
+    call findMID
+    
+    ;If not found
+    cmp ax, -1
+    jne rmbMIDFound
+        
+        ;Meter ID not Found Error
+        mov [CUR_METER_ID], 0
+    
+        lea dx, [MIDNotFound]
+        call print
+        jmp recMRBEnd
+
+    rmbMIDFound:
+    
+    mov [CUR_MID_INDEX], al
+    
+    ;List Details
+    call nw  
+    lea dx, [dConsumer]
+    call print
+    call getConsName
+    call print
+    
+    lea dx, [dVerBar]
+    call print
+    
+    lea dx, [dType]
+    call print    
+    call getConnType
+    call connTypeString
+        
+    lea dx, [dVerBar]
+    call print
+    
+    lea dx, [dPrevRead]
+    call print
+    call getPrevRead
+    mov ax, dx
+    call printNum
+    
+    mov [PREV_METER_READ], ax
+    
+    ;Get Current Meter ID
+    rmGetCURMID:
+    lea dx, [prmptCurMeter]
+    call print
+    
+    call inputNum
+    
+    cmp ax, -1
+    jne validCURMID
+        
+        ;Invalid Current Meter ID input Error
+        invalidCURMID:
+        lea dx, [curMeterErr]
+        call print
+        jmp rmGetCURMID       
+    
+    
+    validCURMID:
+    
+    ;Validate Current Meter ID in range 0 to 9999
+    cmp ax, 0
+    jl invalidCURMID  
+    
+    cmp ax, 9999
+    jg invalidCURMID
+    
+    ;Check if current Meter Reading is greater than previous Meter Reading
+    mov bx, ax
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getPrevRead
+    
+    cmp bx, dx ;(bx > dx)
+    jg noRollbackVal
+        
+        ;Meter Reading Rollback Error
+        lea dx, [rollBackErr]
+        call print
+        jmp rmGetCURMID
+    
+    noRollbackVal:
+    
+    mov [CUR_METER_READ], bx
+    
+    ;consumption = cur_met - prev_met
+    sub bx, dx
+    mov [CONSUMPTION], bx
+    
+    mov ax, 0
+    mov [RATE], al
+    mov [BASIC_CHARGE], ax 
+    mov [SYSTEM_LOSS], ax 
+    mov [LIFELINE_DISC], ax 
+    mov [TOTAL_BILLDUE], ax
+    
+    ;if (consumption <= 100) {rate = 12} else {rate = 15}
+    mov ax, [CONSUMPTION]
+    
+    cmp ax, 100
+    jle ifElseRate
+    
+        ;else {rate = 15}
+        mov bl, 15
+        mov [RATE], bl       
+        jmp ifElseRateEnd
+        
+    ifElseRate:
+    mov bl, 12
+    mov [RATE], bl
+    
+    ifElseRateEnd:
+    
+    ;basic_charge = consumption * rate
+    mov ax, [CONSUMPTION]
+    mov bx, 0
+    mov bl, [RATE]
+    
+    mov dx, 0
+    mul bx
+    
+    mov [BASIC_CHARGE], ax
+    
+    ;if (consumption > 0) {system_loss = 150}
+    mov ax, [CONSUMPTION]
+    
+    cmp ax, 0
+    jle noSystemLoss
+        mov bx, 150
+        mov [SYSTEM_LOSS], bx        
+    noSystemLoss:
+    
+    ;if (residential && consumption <= 30)
+    ;   {lifeline_discount = 2>>basic_charge}
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConnType
+    mov ax, [CONSUMPTION]
+    
+    cmp dx, 1
+    jne noDiscount
+    cmp ax, 30
+    jg noDiscount
+    
+        ;Discount
+        mov bx, [BASIC_CHARGE]
+        shr bx, 2
+        mov [LIFELINE_DISC], bx
+    
+    noDiscount:
+    
+    ;total_bill = basic_charge + system_charge - lifeline_discount
+    mov ax, [BASIC_CHARGE]
+    mov bx, [SYSTEM_LOSS]
+    mov cx, [LIFELINE_DISC]
+    
+    add ax, bx
+    sub ax, cx
+    
+    mov [TOTAL_BILLDUE], ax
+    
+    ;Store the generated bill in CONS_BILL[DI]
+    mov ax, [TOTAL_BILLDUE]
+    mov bx, 0
+    mov bl, [CUR_MID_INDEX]
+    shl bx, 1
+    
+    mov [CONS_BILL+bx], ax
+    
+    ;Advance PREV_READING[DI] = Current Reading for the next billing cycle 
+    mov ax, [CUR_METER_READ]
+    mov [PREV_READING+bx], ax
+    
+    ;Store Consumption for current billing cycle
+    mov ax, [CONSUMPTION]
+    mov [LAST_USAGE+bx], ax
+    
+    ;Mark payment status as UNPAID (0)
+    mov ax, 0 
+    shr bx, 1 ;Shift right since it is only in bytes
+    mov [BILL_STATUS+bx], al
+    
+    ;Utility Bill Statement Title
+    call nw
+    lea dx, [sep]
+    call print    
+    lea dx, [tBillStatement]
+    call print    
+    lea dx, [sep]
+    call print
+    
+    ;Bill statement Details
+    lea dx, [dMID]
+    call print
+    mov ax, [CUR_METER_ID]
+    call printNum
+    
+    lea dx, [dConsName]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsName
+    call print
+    
+    lea dx, [dConnType]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConnType
+    call connTypeString
+    
+    lea dx, [dMeterReading]
+    call print
+    
+    mov ax, [PREV_METER_READ]
+    call printNum
+    
+    ;arrow
+    lea dx, [dArrow]
+    call print
+    
+    mov ax, [CUR_METER_READ]
+    call printNum
+    
+    
+    mov ah, 02h
+    mov dx, ' '
+    int 21h
+    mov dx, '('
+    int 21h
+    
+    mov ax, [CONSUMPTION]
+    call printNum
+    
+    mov ah, 02h
+    mov dx, ' '
+    int 21h 
+    
+    lea dx, [dUnits]
+    call print
+    
+    mov ah, 02h
+    mov dx, ')'
+    int 21h
+    
+    lea dx, [dBasicCharge]
+    call print
+    
+    mov ax, [BASIC_CHARGE]
+    call printNum
+    
+    mov ah, 02h
+    mov dx, ' '
+    int 21h
+    mov dx, '('
+    int 21h
+    
+    mov ax, [CONSUMPTION]
+    call printNum
+    
+    mov ah, 02h
+    mov dx, ' '
+    int 21h
+    mov dx, 'x'
+    int 21h
+    mov dx, ' '
+    int 21h
+    
+    mov ax, 0
+    mov al, [RATE]
+    call printNum
+    
+    mov ah, 02h
+    mov dx, ')'
+    int 21h
+    
+    lea dx, [dSystemCharge]
+    call print
+    
+    mov ax, [SYSTEM_LOSS]
+    call printNum
+    
+    lea dx, [dLinelineDisc]
+    call print
+    
+    mov ax, [LIFELINE_DISC]
+    call printNum
+    
+    lea dx, [sep]
+    call print
+    lea dx, [dTotalDue]
+    call print
+    
+    mov ax, [TOTAL_BILLDUE]
+    call printNum
+    
+    lea dx, [doubleBar]
+    call print
+    
+    ;Success
+    lea dx, [billSuc]
+    call print
+    
+    mov ax, [CUR_METER_READ]
+    call printNum
+    
+    mov ah, 02h
+    mov dx, '.'
+    int 21h
+    
+    call nw
+    
+    mov ah, 01h
+    int 21h 
+    
+    recMRBEnd:
+    ret
+recMetRed_Bill ENDP
+
+consStatement PROC
+    call nw
+    
+    lea dx, [prmptMeterID]
+    call print
+    
+    call inputNum
+    
+    mov [CUR_METER_ID], ax
+    
+    call findMID
+    
+    ;If not found
+    cmp ax, -1
+    jne csMIDFound
+        
+        ;Meter ID not Found Error
+        mov [CUR_METER_ID], 0
+    
+        lea dx, [MIDNotFound]
+        call print
+        jmp csEnd
+
+    csMIDFound:
+    
+    mov [CUR_MID_INDEX], al
+    
+    ;Consumer Statement
+    call nw
+    
+    lea dx, [doubleBar]
+    call print
+    lea dx, [tConsStatement]
+    call print
+    lea dx, [doubleBar]
+    call print
+    
+    lea dx, [dMID]
+    call print
+    mov ax, [CUR_METER_ID]
+    call printNum
+    
+    lea dx, [dConsName]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsName
+    call print
+    
+    lea dx, [dConnType]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConnType
+    call connTypeString 
+    
+    lea dx, [dLatestReading]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getPrevRead
+    mov ax, dx
+    call printNum
+    
+    lea dx, [dLastUsage]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getLastCons
+    mov ax, dx
+    call printNum
+    mov ah, 02
+    mov dx, ' '
+    int 21h
+    lea dx, [dUnits] 
+    call print
+    
+    lea dx, [dCurrentBill]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]    
+    call getConsBill
+    mov ax, dx
+    call printNum
+    
+    lea dx, [dPaymentStatus]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getBillStatus
+    call billStatString
+                        
+    call nw
+    
+    
+    csEnd:
+    ret
+consStatement ENDP
+
+;===================================================================================
+;utilities
+
+;Get number input of 4 digits max
+;Return value in ax and if ax is -1 it means invalid number
+inputNum PROC
+    ;ax the return value and number inputted
+    ;bx multiplier
+    ;cx current digit input count
+    ;dx accumulator
+    
+    push bx
+    push cx
+    push dx
+    
+    mov cx, 0
+    mov bx, 10
+    mov dx, 0
+    
+    readDigit:
+        mov ah, 01h
+        int 21h
+        
+        ;Check for enter
+        cmp al, 0Dh
+        je readDigitEnd
+        
+        
+        ;Check if it is actually a digit
+        cmp al, 30h
+        jl nonDigitErr
+        cmp al, 39h
+        jg nonDigitErr
+        
+        ;Check edge case of 0 input to prevent inputs like 0012
+        cmp cx, 0
+        jne nonZeroInput
+            
+            cmp al, 30h
+            jne nonZeroInput
+            
+                mov dx, 0
+                jmp readDigitEnd        
+        
+        nonZeroInput:
+        
+        ;ascii to number        
+        mov ah, 0
+        sub al, 30h
+        
+        push ax
+        
+        mov ax, dx
+        mov dx, 0
+        mul bx
+        
+        mov dx, ax
+        pop ax
+        add dx, ax
+        
+        add cx, 1
+        
+        cmp cx, 4
+        jge readDigitEnd
+    
+    jmp readDigit
+    
+    readDigitEnd:
+    mov ax, dx    
+    pop dx
+    pop cx
+    pop bx
+    ret
+    
+    nonDigitErr:
+    mov dx, -1
+    jmp readDigitEnd
+    
+    
+    
+inputNum ENDP
+
+;Turn integer into ascii string
+;args = (ax = input Num)
+printNum PROC
+    push ax
+    push bx
+    push cx
+    push dx
+    
+    mov cx, 0
+    mov bx, 10
+    
+    cmp ax, 0
+    je isZero
+    
+    getDigits:
+    cmp ax, 0
+    je getDigitsEnd 
+        
+        mov dx, 0
+        div bx
+        
+        add dx, 30h 
+        
+        push dx
+        
+        add cx, 1
+        
+    
+    jmp getDigits
+    getDigitsEnd:
+    
+    
+    mov ah, 02h
+    pnDigits:
+    cmp cx, 0
+    je pnDigitsEnd
+    
+        pop dx
+        int 21h
+        sub cx, 1
+    
+    jmp pnDigits
+    pnDigitsEnd:
+    
+    
+    
+    
+    printNumEnd:
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+    
+    isZero:
+    mov dx, 30h
+    
+    mov ah, 02h
+    int 21h
+    
+    jmp printNumEnd
+    
+printNum ENDP
+
+print PROC
+    push ax
+    
+    mov ah, 09h    
+    int 21h
+    
+    pop ax
+    ret
+print ENDP
+;newline
+nw PROC
+    push ax
+    push dx
+    
+    lea dx, [newline]
+    mov ah, 09h
+    int 21h 
+    
+    pop dx
+    pop ax
+    ret
+nw ENDP
+
+;Find Meter ID and return index
+;ax = Meter ID to find and return value
+;returns -1 if not found
+findMID PROC
+    push bx
+    push cx
+    push dx
+    
+    mov cx, 0
+    mov cl, [REGISTERED]
+    
+    mov bx, 0
+    
+    searchMID:
+    cmp bl, cl
+    jge fmNotFound ;for (bl=0, bl < registered_amount; bl++)
+        
+        shl bx, 1             ;2x since it is 2 bytes each 
+        mov dx, [METER_IDS+bx]
+        shr bx, 1             ;revert 2x
+        
+        cmp ax, dx
+        je fmFound ;if (METER_IDS[bl] == MeterID_We_Are_Looking_For)       
+    
+    
+        add bl, 1
+    jmp searchMID
+    
+    fmNotFound:
+    mov ax, -1    
+    jmp findMIDEnd
+    
+    fmFound:
+    mov ax, bx
+    jmp findMIDEnd 
+    
+    findMIDEnd:
+    pop dx
+    pop cx
+    pop bx    
+    ret
+findMID ENDP
+
+;args ax = index
+;ret  dx = return value and it is an address
+getConsName PROC
+    push ax
+    push bx
+    push cx
+    
+    mov dx, 0
+    mov bx, 20
+    
+    mul bx
+    
+    lea dx, [CONS_NAMES]
+    add dx, ax
+    
+    
+    pop cx
+    pop bx
+    pop ax
+    ret
+getConsName ENDP
+
+getConnType PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    
+    mov dx, 0
+    mov dl, [CONN_TYPE+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    
+    ret
+getConnType ENDP
+
+getPrevRead PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    shl bx, 1
+    
+    mov dx, [PREV_READING+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    
+    ret
+getPrevRead ENDP
+
+getConsBill PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    shl bx, 1
+    
+    mov dx, [CONS_BILL+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    
+    ret
+getConsBill ENDP
+
+getBillStatus PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    
+    mov dx, 0
+    mov dl, [BILL_STATUS+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    
+    ret
+getBillStatus ENDP
+
+getLastCons PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    shl bx, 1
+    
+    mov dx, [LAST_USAGE+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    
+    ret
+getLastCons ENDP
+
+;arguments dx = connection type integer
+;return type is void
+connTypeString PROC
+    cmp dx, 1
+    jne notResi
+        
+        lea dx, [dResi]
+        call print
+    
+    notResi:
+    
+    cmp dx, 2
+    jne notComm
+    
+        lea dx, [dComm]
+        call print
+    
+    notComm:    
+    ret
+connTypeString ENDP
+
+billStatString PROC
+    cmp dx, 0
+    jne notUnpaid
+        
+        lea dx, [dUnpaid]
+        call print
+    
+    notUnpaid:
+    
+    cmp dx, 1
+    jne notPaid
+    
+        lea dx, [dPaid]
+        call print
+    
+    notPaid:    
+    ret
+billStatString ENDP
+end main
