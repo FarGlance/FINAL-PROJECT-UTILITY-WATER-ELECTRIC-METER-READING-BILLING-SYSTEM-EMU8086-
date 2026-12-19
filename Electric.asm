@@ -15,10 +15,12 @@
     REGISTERED db 0
     
     ;Variables when processing
+    NAMES_LEN       db 10 dup(0)
     CUR_METER_ID    dw 0
     CUR_MID_INDEX   db 0
     CUR_METER_READ  dw 0
     PREV_METER_READ dw 0
+    UNPAIDSUM       dw 0
     
     CONSUMPTION     dw 0
     RATE            db 0
@@ -44,6 +46,15 @@
     op6       db 10, 13, "[6] Exit Program$"
     sep       db 10, 13, "------------------------------------------------$"
     chc       db 10, 13, "Enter Choice: $"
+
+    ;Master Billing strings
+    doubleBar2       db 10, 13, "===========================================================$"
+    tMasterBill      db 10, 13, "              MASTER UTILITY COLLECTION SUMMARY$"
+    sep2             db 10, 13, "-----------------------------------------------------------$"
+    masterColumns    db 10, 13, "ID    CONSUMER NAME         TYPE    USAGE   BILL     STATUS$"
+    dActiveCons      db 10, 13, "Total Active Consumers      : $"
+    dTotalUnpaid     db 10, 13, "Total Unpaid Receivables    : $"
+    dTotalCollec     db 10, 13, "TOTAL CASH COLLECTED        : $"
     
     ;get input prompts
     prmptMeterID  db 10, 13,     "Enter Meter ID (1001-9999): $"
@@ -67,6 +78,8 @@
     dPaid     db "PAID$"
     dUnpaid   db "UNPAID$"
     dAmDUE    db "Amount Due: $"
+    dResShort db "Res$"
+    dComShort db "Com$"
     
     tBillStatement db 10, 13, "         UTILITY BILLING STATEMENT$"
     tConsStatement db 10, 13, "         CONSUMER STATEMENT OF ACCOUNT$"
@@ -172,6 +185,7 @@ main PROC
     
     ch5:
     ;CODE FOR View Master Billing Summary
+    call masterBill
     jmp programLoop
     
     
@@ -315,6 +329,12 @@ regisCostumer PROC
             call print
             jmp rpCustName
         rpValidCharLen:
+        
+        ;Store Name String Length
+        mov bx, 0
+        mov bl, [REGISTERED]
+        
+        mov [NAMES_LEN+bx], cl 
         
         ;Store entered name
         lea bx, [inName+2]
@@ -1025,6 +1045,65 @@ consStatement PROC
     ret
 consStatement ENDP
 
+masterBill PROC
+    call nw
+    
+    ;Set up Master Billing Summary Table
+    lea dx, [doubleBar2]
+    call print
+    lea dx, [tMasterBill]
+    call print
+    lea dx, [doubleBar2]
+    call print
+    lea dx, [masterColumns]
+    call print
+    lea dx, [sep2]
+    call print
+
+    ;CODE FOR TABLE ROWS
+    mov ax, 0
+    mov cx, 0
+    mov cl, [REGISTERED]
+
+    mbForLoop:
+    cmp al, cl
+    jge mbForLoopEnd
+        call nw
+        call printMasterRow
+        add al, 1
+    jmp mbForLoop
+    mbForLoopEnd:
+
+    lea dx, [sep2]
+    call print
+
+    lea dx, [dActiveCons]
+    call print
+
+    mov ax, 0
+    mov al, [REGISTERED]
+    call printNum
+
+    lea dx, [dTotalUnpaid]
+    call print
+
+    call getUnpaidSum
+    call printNum
+
+    lea dx, [dTotalCollec]
+    call print
+
+    mov ax, [TOTAL_COLLECTED]
+    call printNum
+
+    lea dx, [doubleBar2]
+    call print
+
+    mbEnd:
+    call anyCharToContinue
+    ret
+masterBill ENDP
+
 ;===================================================================================
 ;utilities
 
@@ -1235,6 +1314,24 @@ findMID PROC
 findMID ENDP
 
 ;args ax = index
+;ret  dx = return value - word
+getMeterID PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    shl bx, 1
+    
+    mov dx, [METER_IDS+bx]
+    
+    pop cx
+    pop bx
+    pop ax    
+    ret
+getMeterID ENDP
+
+;args ax = index
 ;ret  dx = return value and it is an address
 getConsName PROC
     push ax
@@ -1350,6 +1447,24 @@ getBillStatus PROC
     ret
 getBillStatus ENDP
 
+;args ax = index
+;ret  dx = return value - byte
+getNameLen PROC
+    push ax
+    push bx
+    push cx
+    
+    mov bx, ax
+    
+    mov dx, 0
+    mov dl, [NAMES_LEN+bx]
+    
+    pop cx
+    pop bx
+    pop ax
+    ret
+getNameLen ENDP
+
 ;arguments dx = connection type integer
 ;return type is void
 connTypeString PROC
@@ -1408,5 +1523,210 @@ anyCharToContinue PROC
     pop ax
     ret
 anyCharToContinue ENDP
+
+;no arguments
+;return type = word ax
+getUnpaidSum PROC
+    ;UNPAIDSUM = 0
+    ;for(i=0; i< registered; i++)
+    ;{
+    ;    if (BILL_STATUS[i] == 0) {UNPAIDSUM += CONS_BILL[i]}
+    ;}
+    push bx
+    push cx
+    push dx
+
+    ;UNPAIDSUM = 0
+    mov ax, 0
+    mov [UNPAIDSUM], ax
+
+    ;for(bl=0; bl < registered; bl++)
+    mov bx, 0
+    mov cx, 0
+    mov cl, [REGISTERED]
+
+    upForLoop:
+    cmp bl, cl
+    jge upForLoopEnd
+
+        ;if (BILL_STATUS[bl] == 0) {UNPAIDSUM += CONS_BILL[bl]}
+        mov ax, bx
+        call getBillStatus
+        cmp dx, 0
+        jne upPAID
+            mov ax, bx
+            call getConsBill
+
+            mov ax, [UNPAIDSUM]
+            add ax, dx
+            mov [UNPAIDSUM], ax
+        upPAID:
+
+        add bl, 1
+    jmp upForLoop
+    upForLoopEnd:
+
+    mov ax, [UNPAIDSUM]    
+
+    pop dx
+    pop cx
+    pop bx
+    ret
+getUnpaidSum ENDP
+
+;args = byte ax and it is the index of consumer for row printing
+;return = void
+printMasterRow PROC
+    push ax
+    push bx
+    push cx
+    push dx
+
+    mov [CUR_MID_INDEX], al
+    
+    ;Print Meter ID in row
+    call getMeterID
+    mov ax, dx
+    call printNum
+
+    mov ax, 2
+    call repSpace
+    
+    ;Print Consumer Name in row
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsName
+    call print
+    
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getNameLen
+    
+    mov ax, 22
+    sub al, dl
+    call repSpace
+    
+    
+    ;Print Connection Type in row
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConnType
+    call connTypeShort
+
+    mov ax, 5
+    call repSpace
+    
+    ;Print Last Usage in row
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getLastCons
+    mov ax, dx
+    call printNum
+
+    call digitCount
+    mov ax, 8
+    sub al, dl
+    call repSpace
+    
+    ;Print Consumer Bill in row
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsBill
+    mov ax, dx
+    call printNum
+
+    call digitCount
+    mov ax, 9
+    sub al, dl
+    call repSpace
+    
+    ;Print Bill Status in row
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getBillStatus
+    call billStatString
+
+
+
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+printMasterRow ENDP
+
+;args = word ax - integer number of spaces to print
+;return = void
+repSpace PROC
+    push ax
+    push bx
+    push dx
+
+    keepPrinting:
+    cmp ax, 0
+    jle keepPrintingEnd
+        mov bx, ax
+        
+        mov ah, 02h
+        mov dx, ' '
+        int 21h
+        
+        mov ax, bx
+        sub al, 1
+    jmp keepPrinting
+    keepPrintingEnd:
+
+    pop dx
+    pop bx
+    pop ax
+    ret
+repSpace ENDP
+
+;arguments dx = connection type integer
+;return type is void
+connTypeShort PROC
+    cmp dx, 1
+    jne notResShort
+        
+        lea dx, [dResShort]
+        call print
+    
+    notResShort:
+    
+    cmp dx, 2
+    jne notComShort
+    
+        lea dx, [dComShort]
+        call print
+    
+    notComShort:    
+    ret
+connTypeShort ENDP
+
+;arguments ax = integer
+;return    dx = digit count
+digitCount PROC
+    push ax
+    push bx
+    push cx
+
+    mov bx, 10
+    mov cx, 0
+
+    countDigits:
+    mov dx, 0
+    div bx
+
+    add cx, 1
+    cmp ax, 0
+    jg countDigits
+
+    mov dx, cx
+
+    pop cx
+    pop bx
+    pop ax
+    ret
+digitCount ENDP
 
 end main
