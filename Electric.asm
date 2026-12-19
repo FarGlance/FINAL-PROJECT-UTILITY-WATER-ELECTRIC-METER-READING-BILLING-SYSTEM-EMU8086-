@@ -26,6 +26,9 @@
     SYSTEM_LOSS     dw 0
     LIFELINE_DISC   dw 0
     TOTAL_BILLDUE   dw 0
+
+    PAYMENT         dw 0
+    CHANGE          dw 0
     
     ;input buffers
     inName db 20, ?, 20 dup('$')
@@ -50,6 +53,7 @@
     
     prmptCurMeter db 10, 13,     "Enter Current Meter Reading (0-9999): $" 
     prmptAnyChar  db 10, 13,     "Please enter any character to continue....$"
+    prmptCashTen  db 10, 13,     "Enter Cash Tendered: $"
 
     ;Display Details
     dConsumer db "Consumer: $"
@@ -62,6 +66,7 @@
     dUnits    db "units$"
     dPaid     db "PAID$"
     dUnpaid   db "UNPAID$"
+    dAmDUE    db "Amount Due: $"
     
     tBillStatement db 10, 13, "         UTILITY BILLING STATEMENT$"
     tConsStatement db 10, 13, "         CONSUMER STATEMENT OF ACCOUNT$"
@@ -78,21 +83,25 @@
     dLastUsage     db 10, 13, "Last Usage        : $"
     dCurrentBill   db 10, 13, "Current Bill      : $"
     dPaymentStatus db 10, 13, "Payment Status    : $"
+
+    dChangeDue     db 10, 13, "CHANGE DUE: $"
     
     
     
     ;Success Messages
-    regisSuc db 10, 13, "[OK] Consumer Meter Account $"
-    regis    db         " registered.$"
+    regisSuc   db 10, 13, "[OK] Consumer Meter Account $"
+    regis      db         " registered.$"
     
-    billSuc  db 10, 13, "[OK] Bill generated. Previous reading updated to $"
+    billSuc    db 10, 13, "[OK] Bill generated. Previous reading updated to $"
     
+    billPaySuc db 10, 13, "[OK] Payment settled. Account $"
+    markedPaid db         " marked as PAID.$"
     
     ;newline
     newline db 10, 13, "$"
     
     
-    ;Errors
+    ;Errors and invalid details
     chcErr       db 10, 13, "--Invalid Choice, please only input digits 1-6.", 10, 13, '$'
     regisFullErr db 10, 13, "--Registration is full, unable to register more.", 10, 13, '$'
     conTypeErr   db 10, 13, "--Invalid Connection Type, please only digits 1-2.", 10, 13, '$'
@@ -106,6 +115,10 @@
     curMeterErr  db 10, 13, "--Invalid Input, please input only numbers 0 to 9999", 10, 13, '$'
     rollBackErr  db 10, 13, "--Current Reading must be greater than Previous Reading, meter readings cannot roll backward.", 10, 13, '$'
     
+    alreadyPaid  db 10, 13, "--Bill is currently already paid", 10, 13, '$'
+    noBillYet    db 10, 13, "--No Bill yet", 10, 13, '$'
+    InsufiPay    db 10, 13, "--Insufficient payment amount", 10, 13, '$'
+
 .code
 main PROC
     mov ax, 0003h
@@ -149,6 +162,7 @@ main PROC
     
     ch3:
     ;CODE FOR Record Bill Payment (Cashier)
+    call billPayment
     jmp programLoop
     
     ch4:
@@ -748,6 +762,161 @@ recMetRed_Bill PROC
     recMRBEnd:
     ret
 recMetRed_Bill ENDP
+
+billPayment PROC
+    call nw
+    lea dx, [prmptMeterID]
+    call print
+    
+    call inputNum
+    
+    mov [CUR_METER_ID], ax
+    
+    call findMID
+    
+    ;If not found
+    cmp ax, -1
+    jne bpMIDFound
+        
+        ;Meter ID not Found Error
+        mov [CUR_METER_ID], 0
+    
+        lea dx, [MIDNotFound]
+        call print
+        jmp bpEnd
+
+    bpMIDFound:
+    
+    mov [CUR_MID_INDEX], al
+
+    ;if (BILL_STATUS == 1) {print("Currently already paid"); jmp end}
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getBillStatus
+
+    cmp dx, 1
+    jne bpNotPaidYet
+        ;Bill is currently already paid 
+        lea dx, [alreadyPaid]
+        call print
+        jmp bpEnd 
+    bpNotPaidYet:
+
+    ;if (CONS_BILL <= 0) {print("No Bill yet"); jmp end}
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsBill
+
+    cmp dx, 0
+    jg bpHasBill
+        ;Bill is currently 0, meaning no bill yet 
+        lea dx, [noBillYet]
+        call print
+        jmp bpEnd 
+    bpHasBill:
+
+    ;Display 
+    ;Consumer: Name | Amount Due: 1111
+    call nw
+
+    lea dx, [dConsumer]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsName
+    call print   
+
+    lea dx, [dVerBar]
+    call print
+
+    lea dx, [dAmDUE]
+    call print
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsBill
+    mov ax, dx
+    call printNum
+
+    ;payment = 0
+    ;change = 0
+    mov ax, 0
+    mov [PAYMENT], ax
+    mov [CHANGE], ax
+
+    ;Get payment amount
+    prmptPay: 
+    lea dx, [prmptCashTen]
+    call print
+
+    call inputNum
+    
+    cmp ax, -1
+    jne bpValidPay
+        ;Entered Payment not a number
+        jmp prmptPay
+    bpValidPay:
+    
+    ;Validated Payment is sufficient
+    mov [PAYMENT], ax
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsBill
+    mov ax, [PAYMENT]    
+
+    cmp ax, dx
+    jge bpSuficientPay
+        ;Payment Insufficient
+        lea dx, [InsufiPay]
+        call print
+        jmp bpEnd
+    bpSuficientPay:
+
+    ;change = payment - CONS_BILL
+    mov [PAYMENT], ax
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsBill
+    mov ax, [PAYMENT]
+    sub ax, dx
+    mov [CHANGE], ax
+
+    ;Change Due
+    lea dx, [dChangeDue]
+    call print
+
+    mov ax, [CHANGE]
+    call printNum
+
+    ;Success
+    lea dx, [billPaySuc]
+    call print
+
+    mov ax, [CUR_METER_ID]
+    call printNum
+
+    lea dx, [markedPaid]
+    call print
+
+    ;BILL_STATUS = 1
+    mov bx, 0
+    mov bl, [CUR_MID_INDEX]
+    mov ax, 1
+
+    mov [BILL_STATUS+bx], al
+
+    ;TOTAL_COLLECTED += CONS_BILL
+    mov ax, 0
+    mov al, [CUR_MID_INDEX]
+    call getConsBill
+
+    mov ax, [TOTAL_COLLECTED]
+    add ax, dx
+    mov [TOTAL_COLLECTED], ax
+
+    bpEnd:
+    call anyCharToContinue
+    ret
+billPayment ENDP
 
 consStatement PROC
     call nw
