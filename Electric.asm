@@ -34,6 +34,7 @@
     
     ;input buffers
     inName db 20, ?, 20 dup('$')
+    inNum  db 6, ?, 6 dup(0)
     
     ;menu
     doubleBar db 10, 13, "================================================$" 
@@ -136,6 +137,9 @@
     InsufiPay    db 10, 13, "--Insufficient payment amount", 10, 13, '$'
 
     overflowErr  db 10, 13, "--Overflow Error, current reading rejected, please input a smaller reading increment and pay until your current reading", 10, 13, '$'
+    callOverFlow db 10, 13, "--Overflow Error, please input a number less than or equal to 65,535", 10, 13, '$'
+    callLeadZero db 10, 13, "--Inputted number has leading zeros, please input only numbers with no leading zeros", 10, 13, '$'
+
 
 .code
 main PROC
@@ -266,16 +270,13 @@ regisCostumer PROC
         lea dx, [prmptMeterID]
         call print
         call inputNum
-        
-        ;check if number is invalid
-        cmp ax, -1
-        jne rpValidMID
+        jnc rpMIDCallNoErr ;Check if call inputNum returned errors
             ;Invalid Meter ID Error
             rpInvalidMID:
             lea dx, [MIDRangeErr]
             call print
             jmp rpMeterID
-        rpValidMID:
+        rpMIDCallNoErr:
         
         ;check if input is in 1001-9999
         cmp ax, 1001
@@ -414,16 +415,23 @@ regisCostumer PROC
         call print
         
         call inputNum
-        
-        ;Invalid Input, not a number
-        cmp ax, -1
-        jne rpValidIntMet
-            rpIntMeterErr:
-            ;Invalid Initial Meter
-            lea dx, [intMeterErr]
-            call print
+        jnc rpIntMCallNoErr ;Check if call inputNum returned errors
+            
+            ;Invalid Input, not a number
+            cmp ax, -1
+            jne rpValidIntMet
+                rpIntMeterErr:
+                ;Invalid Initial Meter
+                lea dx, [intMeterErr]
+                call print
+                jmp rpIntMeter
+            rpValidIntMet:      
+
+            ;Handle leading 0 err and overflowErr
+            call inputNumErrs
             jmp rpIntMeter
-        rpValidIntMet:
+
+        rpIntMCallNoErr:    
         
         ;validate 
         cmp ax, 0
@@ -465,10 +473,17 @@ regisCostumer ENDP
 recMetRed_Bill PROC 
     call nw
     
+    rmPrmptMID:
     lea dx, [prmptMeterID]
     call print
     
     call inputNum
+    jnc rmNoMIDCallErr ;Check if call inputNum returned errors
+        ;Invalid Meter ID Error
+        lea dx, [MIDRangeErr]
+        call print
+        jmp rmPrmptMID
+    rmNoMIDCallErr:
     
     mov [CUR_METER_ID], ax
     
@@ -521,18 +536,23 @@ recMetRed_Bill PROC
     call print
     
     call inputNum
-    
-    cmp ax, -1
-    jne validCurRead
+    jnc rmNoCurMCallErr ;Check if call inputNum returned errors
         
-        ;Invalid Current Meter Reading input Error
-        invalidCurRead:
-        lea dx, [curMeterErr]
-        call print
-        jmp rmGetCurRead       
+        cmp ax, -1
+        jne validCurRead            
+            ;Invalid Current Meter Reading input Error
+            invalidCurRead:
+            lea dx, [curMeterErr]
+            call print
+            jmp rmGetCurRead   
+        validCurRead:
+
+        ;Handle leading 0 err and overflowErr
+        call inputNumErrs
+        jmp rmGetCurRead
+
+    rmNoCurMCallErr:
     
-    
-    validCurRead:
     
     ;Validate Current Meter Read in range 0 to 9999
     cmp ax, 0
@@ -830,10 +850,18 @@ recMetRed_Bill ENDP
 
 billPayment PROC
     call nw
+
+    bpPrmptMID:
     lea dx, [prmptMeterID]
     call print
     
     call inputNum
+    jnc bpNoCallErr ;Check if call inputNum returned errors          
+        ;Invalid Meter ID input Error
+        lea dx, [MIDRangeErr]
+        call print
+        jmp bpPrmptMID   
+    bpNoCallErr:
     
     mov [CUR_METER_ID], ax
     
@@ -914,14 +942,21 @@ billPayment PROC
     call print
 
     call inputNum
-    
-    cmp ax, -1
-    jne bpValidPay
-        ;Entered Payment not a number
-        lea dx, [nanErr]
-        call print
+    jnc bpNoCallPayErr ;Check if call inputNum returned errors
+        
+        cmp ax, -1
+        jne bpValidPay
+            ;Entered Payment not a number
+            lea dx, [nanErr]
+            call print
+            jmp prmptPay
+        bpValidPay:
+
+        ;Handle leading 0 err and overflowErr
+        call inputNumErrs
         jmp prmptPay
-    bpValidPay:
+
+    bpNoCallPayErr:
     
     ;Validated Payment is sufficient
     mov [PAYMENT], ax
@@ -989,10 +1024,17 @@ consStatement PROC
     call nw
     
     ;Prompt for the Meter ID to find
+    csPrmptMID:
     lea dx, [prmptMeterID]
     call print
     
     call inputNum
+    jnc csNoCallErr ;Check if call inputNum returned errors          
+        ;Invalid Meter ID Error
+        lea dx, [MIDRangeErr]
+        call print
+        jmp csPrmptMID   
+    csNoCallErr:
     
     mov [CUR_METER_ID], ax
     
@@ -1156,80 +1198,118 @@ masterBill ENDP
 ;===================================================================================
 ;utilities
 
-;Get number input of 6 digits max
-;Return value in ax and if ax is -1 it means invalid number
+;Get number input of 5 digits max
+;Return value in ax and it is the number inputted by user
+;If carry flag = 1 then that means an error occured -1 = Not a number Err, -2 = leading 0 err and -3 number overflow err
 inputNum PROC
-    ;ax the return value i.e number inputted
-    ;bx multiplier
-    ;cx current digit input count
-    ;dx accumulator
+    ;ax = the return value i.e number inputted or errors, also used as accumulator in processing
+    ;bx = multiplier
+    ;cx = bytes read from ah = 0A int 21h
+    ;dx = char in buffer
+    ;si = the address of buffer input
+    ;di = offset from si meaning si[di] 
+    ;carry flag = error indicator
     
     push bx
     push cx
     push dx
-    
+    push si
+    push di
+
+    lea dx, [inNum]
+    mov ah, 0ah
+    int 21h
+
+    ;bytes_read (cx) = buffer[1]
     mov cx, 0
+    mov cl, [inNum+1]
+
+    ;if (bytes_read == 0) {return -1} not a number err
+    cmp cl, 0
+    jne inNumNotEmpty
+        ;Output not a number error on empty input
+        inNanErr:
+        mov ax, -1
+        stc
+        jmp inputNumEnd
+    inNumNotEmpty:
+
+    ;if (bytes_read > 1 && buffer[2] == 0) {return -2} leading 0 err
+    mov al, [inNum+2]
+
+    cmp cl, 1
+    jle noLeadingZero
+    cmp al, 30h
+    jne noLeadingZero
+        ;Output a leading 0 error
+        mov ax, -2
+        stc
+        jmp inputNumEnd
+    noLeadingZero:
+
+    ;si = buffer + 2
+    ;di = 0
+    ;ax = 0
+    ;bx = 10
+
+    lea si, [inNum+2]
+
+    mov ax, 0
+    mov di, ax
+
     mov bx, 10
-    mov dx, 0
-    
-    readDigit:
-        mov ah, 01h
-        int 21h
-        
-        ;Check for enter
-        cmp al, 0Dh
-        je readDigitEnd
-        
-        
-        ;Check if it is actually a digit
-        cmp al, 30h
-        jl nonDigitErr
-        cmp al, 39h
-        jg nonDigitErr
-        
-        ;Check edge case of 0 input to prevent inputs like 0012
-        cmp cx, 0
-        jne nonZeroInput
-            
-            cmp al, 30h
-            jne nonZeroInput
-            
-                mov dx, 0
-                jmp readDigitEnd        
-        
-        nonZeroInput:
-        
-        ;ascii to number        
-        mov ah, 0
-        sub al, 30h
-        
-        push ax
-        
-        mov ax, dx
+
+    ;for(di=0; di < cx; di++)
+    inNumForLoop:
+    cmp di, cx
+    jge inNumForEnd
+
+        ;dl = si[di]
+        add si, di
+        mov dl, [si]
+
+        ;if (dl == non a number) { return -1}
+        cmp dl, 30h
+        jl inNanErr
+        cmp dl, 39h
+        jg inNanErr
+
+        ;Multiply accumulator ax to parse number 
+        ;by shifting the digits to left in decimal
         mov dx, 0
         mul bx
-        
-        mov dx, ax
-        pop ax
-        add dx, ax
-        
-        add cx, 1
-        
-        cmp cx, 6
-        jge readDigitEnd
+
+        ;if (dx != 0) {return -3} overflow err
+        cmp dx, 0
+        je inNoOverFlow
+            ;Number Overflow Error
+            inOverFlowErr:
+            mov ax, -3
+            stc
+            jmp inputNumEnd
+        inNoOverFlow:
+
+        ;Retrieve the digit and add to accumulator
+        mov dl, [si]
+
+        sub dl, 30h
+        add ax, dx
+        jc inOverFlowErr ;Check for overflow again
+
+        add di, 1 ; di++
+        lea si, [inNum+2] ;Make sure our buffer address is correct since we modified it earlier
+    jmp inNumForLoop
+    inNumForEnd:    
+
+    clc ;Clear carry flag to say no errors occured
     
-    jmp readDigit
-    
-    readDigitEnd:
-    mov ax, dx    
+    inputNumEnd:
+    pop di
+    pop si
     pop dx
     pop cx
     pop bx
     ret
-    
-    nonDigitErr:
-    mov dx, -1
-    jmp readDigitEnd
 inputNum ENDP
 
 ;Turn integer into ascii string
@@ -1803,5 +1883,27 @@ digitCount PROC
     pop ax
     ret
 digitCount ENDP
+
+inputNumErrs PROC
+    cmp ax, -2
+    je errLeadZero
+
+    cmp ax, -3
+    je errOverflow
+    jmp inNumErrEnd
+
+    errLeadZero:
+    lea dx, [callLeadZero]
+    call print
+    jmp inNumErrEnd
+
+    errOverflow:
+    lea dx, [callOverFlow]
+    call print
+    jmp inNumErrEnd
+
+    inNumErrEnd:
+    ret
+inputNumErrs ENDP
 
 end main
