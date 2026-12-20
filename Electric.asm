@@ -80,6 +80,8 @@
     dAmDUE    db "Amount Due: $"
     dResShort db "Res$"
     dComShort db "Com$"
+    dBUnpaid  db " [UNPAID]$"
+    dLifeDisc db " (25% Lifeline)$"
     
     tBillStatement db 10, 13, "         UTILITY BILLING STATEMENT$"
     tConsStatement db 10, 13, "         CONSUMER STATEMENT OF ACCOUNT$"
@@ -127,6 +129,7 @@
     
     curMeterErr  db 10, 13, "--Invalid Input, please input only numbers 0 to 9999", 10, 13, '$'
     rollBackErr  db 10, 13, "--Current Reading must be greater than or equal to the Previous Reading, meter readings cannot roll backward.", 10, 13, '$'
+    nanErr       db 10, 13, "--Invalid Input, please input only numbers", 10, 13, '$'
     
     alreadyPaid  db 10, 13, "--Bill is currently already paid", 10, 13, '$'
     noBillYet    db 10, 13, "--No Bill yet", 10, 13, '$'
@@ -255,7 +258,7 @@ regisCostumer PROC
         ;Registration is full
         lea dx, [regisFullErr]
         call print
-        ret
+        jmp rpEnd
     regisNotFull:
 
     ;Prompt for Meter ID
@@ -290,7 +293,7 @@ regisCostumer PROC
             rpDupMIDErr:
             lea dx, [dupMIDErr]
             call print
-            ret
+            jmp rpEnd
         rpNoDup:
         mov ax, bx
         
@@ -451,10 +454,11 @@ regisCostumer PROC
     lea dx, [regis]
     call print
     
+    ;Add 1 to registered
     add [REGISTERED], 1
-
-    call anyCharToContinue
     
+    rpEnd:
+    call anyCharToContinue    
     ret        
 regisCostumer ENDP
 
@@ -537,8 +541,9 @@ recMetRed_Bill PROC
     cmp ax, 9999
     jg invalidCurRead
     
-    ;Check if current Meter Reading is greater than previous Meter Reading
-    mov bx, ax
+    ;Check if current Meter Reading is greater than or 
+    ;equal to previous Meter Reading
+    mov bx, ax                                 
     mov ax, 0
     mov al, [CUR_MID_INDEX]
     call getPrevRead
@@ -786,6 +791,13 @@ recMetRed_Bill PROC
     mov ax, [LIFELINE_DISC]
     call printNum
     
+    cmp ax, 0
+    je nodLifeDisc
+        ;Display (25% Lifeline) if there is discount
+        lea dx, [dLifeDisc]
+        call print
+    nodLifeDisc:
+    
     lea dx, [sep]
     call print
     lea dx, [dTotalDue]
@@ -793,6 +805,9 @@ recMetRed_Bill PROC
     
     mov ax, [TOTAL_BILLDUE]
     call printNum
+    
+    lea dx, [dBUnpaid]
+    call print
     
     lea dx, [doubleBar]
     call print
@@ -852,7 +867,7 @@ billPayment PROC
         jmp bpEnd 
     bpNotPaidYet:
 
-    ;if (CONS_BILL <= 0) {print("No Bill yet"); jmp end}
+    ;if (CONS_BILL == 0) {print("No Bill yet"); jmp end}
     mov ax, 0
     mov al, [CUR_MID_INDEX]
     call getConsBill
@@ -903,6 +918,8 @@ billPayment PROC
     cmp ax, -1
     jne bpValidPay
         ;Entered Payment not a number
+        lea dx, [nanErr]
+        call print
         jmp prmptPay
     bpValidPay:
     
@@ -1068,10 +1085,12 @@ consStatement PROC
     mov al, [CUR_MID_INDEX]
     call getBillStatus
     call billStatString
-                        
-    call anyCharToContinue
 
-    csEnd:
+    lea dx, [doubleBar]
+    call print
+    
+    csEnd:                    
+    call anyCharToContinue
     ret
 consStatement ENDP
 
@@ -1498,42 +1517,58 @@ getNameLen ENDP
 ;arguments dx = connection type integer
 ;return type is void
 connTypeString PROC
-    cmp dx, 1
-    jne notResi
-        
-        lea dx, [dResi]
-        call print
+    push dx
     
-    notResi:
+    cmp dx, 1
+    je resiStr 
     
     cmp dx, 2
-    jne notComm
+    je commStr
     
+    jmp ctsEnd
+    
+    resiStr:    
+        lea dx, [dResi]
+        call print
+    jmp ctsEnd 
+    
+    
+    commStr:    
         lea dx, [dComm]
         call print
+    jmp ctsEnd
     
-    notComm:    
+    ctsEnd:
+    pop dx    
     ret
 connTypeString ENDP
 
 ;arguments dx = bill status integer
 ;return type is void
 billStatString PROC
-    cmp dx, 0
-    jne notUnpaid
-        
-        lea dx, [dUnpaid]
-        call print
+    push dx
     
-    notUnpaid:
+    cmp dx, 0
+    je bsSUnpaid 
     
     cmp dx, 1
-    jne notPaid
+    je bsSPaid
     
+    jmp bsSEnd
+    
+    bsSUnpaid:    
+        lea dx, [dUnpaid]
+        call print
+    jmp bsSEnd 
+    
+    
+    bsSPaid:    
         lea dx, [dPaid]
         call print
+    jmp bsSEnd
     
-    notPaid:    
+    bsSEnd:
+    pop dx    
     ret
 billStatString ENDP
 
@@ -1717,21 +1752,29 @@ repSpace ENDP
 ;arguments dx = connection type integer
 ;return type is void
 connTypeShort PROC
-    cmp dx, 1
-    jne notResShort
-        
-        lea dx, [dResShort]
-        call print
+    push dx
     
-    notResShort:
+    cmp dx, 1
+    je resShort 
     
     cmp dx, 2
-    jne notComShort
+    je comShort
     
+    jmp ctsShEnd
+    
+    resShort:    
+        lea dx, [dResShort]
+        call print
+    jmp ctsShEnd 
+    
+    
+    comShort:    
         lea dx, [dComShort]
         call print
+    jmp ctsShEnd
     
-    notComShort:    
+    ctsShEnd:
+    pop dx    
     ret
 connTypeShort ENDP
 
